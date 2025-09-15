@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>EazyCare | ลงทะเบียนด้วย LIFF</title>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+  <style>
+    :root{ --green:#0ea35a; --green-700:#0b8046; --border:#dfe3e6; }
+    body{ font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; margin:16px; color:#111; }
+    .wrap{ max-width:520px; margin:0 auto; }
+    .card{ border:1px solid var(--border); border-radius:14px; padding:18px; box-shadow:0 2px 8px rgba(0,0,0,.04); }
+    .title{ font-size:18px; font-weight:700; margin:0 0 10px; }
+    .sub{ color:#555; margin:0 0 14px; }
+    .row{ display:flex; gap:10px; align-items:center; }
+    .fix{ flex:0 0 150px; text-align:center; font-size:22px; padding:.7em .6em; border:1px solid var(--border); border-radius:10px; background:#f7faf9; letter-spacing:.08em; }
+    .inp{ flex:1; }
+    .inp input{ width:100%; font-size:22px; padding:.7em .6em; text-align:center; border:1px solid var(--border); border-radius:10px; letter-spacing:.18em; }
+    .act{ display:flex; gap:10px; margin-top:14px; }
+    .btn{ flex:1; padding:.9em 1em; font-size:16px; border-radius:10px; border:0; color:#fff; background:var(--green); cursor:pointer; }
+    .btn:active{ transform:translateY(1px); background:var(--green-700); }
+    .ghost{ background:#fff; color:#111; border:1px solid var(--border); }
+    .msg{ min-height:1.2em; margin-top:10px; color:#b00020; }
+    .ok{ color:#166534; }
+    .note{ font-size:13px; color:#666; margin-top:8px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <p class="title">กรอกเลขบาร์โค้ด (3 หลักท้าย)</p>
+    <p class="sub">เลขด้านหน้าเป็นคงที่: <b>8851003738</b> — ให้กรอกเฉพาะ <b>3 หลักท้าย</b></p>
+
+    <div class="row">
+      <div class="fix" aria-hidden="true">8851003738</div>
+      <div class="inp">
+        <input id="bc-last3" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="เช่น 042" aria-label="3 digits">
+      </div>
+    </div>
+
+    <div class="act">
+      <button id="btn-ok" class="btn">ยืนยัน</button>
+      <button id="btn-skip" class="btn ghost">ข้าม (ไม่ทราบบาร์โค้ด)</button>
+    </div>
+
+    <p id="msg" class="msg" role="alert" aria-live="polite"></p>
+    <p class="note">เมื่อยืนยัน ระบบจะดึงข้อมูลโปรไฟล์จาก LINE (ชื่อ/อีเมล ถ้ามีสิทธิ์) และดึงรุ่น/หมวดหมู่จากรหัสบาร์โค้ดไปเติมในฟอร์มอัตโนมัติ</p>
+  </div>
+</div>
+
+<script>
+(async function(){
+  const LIFF_ID         = '2008100293-1xx32BzA';
+  const REGISTER_URL    = 'https://www.eazycare.in.th/การรับประกัน/';
+  const API_URL         = '/wp-json/eazycare/v1/product-lookup?code=';
+  const PREFIX_FIXED_10 = '8851003738';
+
+  const inLiffUrl = /liff\.line\.me/.test(location.host);
+  try {
+    await liff.init({ liffId: LIFF_ID, withLoginOnExternalBrowser: true });
+  } catch (e) {
+    // ถ้าเผลอเปิดจาก browser นอก LINE ให้พาเข้า LIFF URL
+    if (!inLiffUrl) { location.replace('https://liff.line.me/' + LIFF_ID); return; }
+    throw e;
+  }
+  if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
+
+  // 2) get profile + email (ถ้า scope=openid profile email)
+  let profile = null, idToken = null, decoded = null;
+  try {
+    profile = await liff.getProfile();
+    idToken = liff.getIDToken();
+    decoded = liff.getDecodedIDToken && liff.getDecodedIDToken(); // อาจได้ email
+  } catch(_){}
+
+  const ecUser = {
+    lineUserId: profile?.userId || '',
+    name:       profile?.displayName || '',
+    email:      decoded?.email || '',   // ต้องขอสิทธิ์ email ตอนตั้งค่า LIFF
+    phone:      ''                      // LINE ไม่ให้ phone ทั่วไป → ปล่อยว่างให้ลูกค้าแก้
+  };
+
+  // 3) UI events
+  const input = $('#bc-last3');
+  const btnOk = $('#btn-ok');
+  const btnSkip = $('#btn-skip');
+
+  input.addEventListener('input', ()=>{
+    const d = onlyDigits(input.value).slice(0,3);
+    input.value = d;
+    if (d.length === 3) setMsg('');
+  });
+
+  btnOk.addEventListener('click', async ()=>{
+    const last3 = onlyDigits(input.value);
+    if (last3.length !== 3) { setMsg('กรุณากรอก 3 หลักท้ายให้ครบ'); input.focus(); return; }
+
+    // สร้างบาร์โค้ดเต็ม 13 หลัก = 10 หลักคงที่ + 3 หลักท้ายที่ผู้ใช้กรอก
+    const full13 = PREFIX_FIXED_10 + last3;
+    setMsg('กำลังตรวจสอบ...', true);
+
+    try {
+      const res  = await fetch(API_URL + encodeURIComponent(full13), { method:'GET', credentials:'same-origin' });
+      const data = await res.json();
+
+      if (data && data.ok && !data.not_found && data.product_name) {
+        // เก็บ model/category ไว้ให้หน้าฟอร์ม
+        const ecProduct = {
+          product_name: data.product_name,
+          category:     data.category || '',
+          // เพิ่ม system จากชื่อหมวด ถ้ามี keyword "ระบบไฟฟ้า/ระบบธรรมดา"
+          system: (data.category||'').includes('ระบบไฟฟ้า') ? 'ระบบไฟฟ้า'
+                : (data.category||'').includes('ระบบธรรมดา') ? 'ระบบธรรมดา'
+                : ''
+        };
+        sessionStorage.setItem('ecProduct', JSON.stringify(ecProduct));
+        sessionStorage.setItem('ecUser', JSON.stringify(ecUser));
+
+        location.href = REGISTER_URL;
+      } else {
+        setMsg('ไม่พบสินค้าในระบบ กรุณาตรวจสอบเลขอีกครั้ง หรือกด “ข้าม”');
+      }
+    } catch (e) {
+      setMsg('ระบบไม่พร้อมใช้งาน ชั่วคราว กรุณาลองใหม่หรือลองกด “ข้าม”');
+    }
+  });
+
+  btnSkip.addEventListener('click', ()=>{
+    sessionStorage.removeItem('ecProduct');
+    sessionStorage.setItem('ecUser', JSON.stringify(ecUser)); // ยังส่ง name/email ไปช่วยพรีฟิลได้
+    location.href = REGISTER_URL;
+  });
+})();
+</script>
+</body>
+</html>
