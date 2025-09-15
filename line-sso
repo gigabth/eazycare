@@ -1,0 +1,45 @@
+<!-- LIFF SDK -->
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+
+<div id="sso-wrap" style="max-width:520px;margin:40px auto;text-align:center">
+  <h2>กำลังเชื่อมต่อบัญชี LINE...</h2>
+  <p id="sso-msg">โปรดรอสักครู่</p>
+</div>
+<script>
+(function(){
+  const LIFF_ID      = '2008100293-QNl6ParD';
+  const REDIRECT_URL = 'https://www.eazycare.in.th/my-account/my-warranty/';
+  const SSO_ENDPOINT = '/wp-json/eazycare/v1/line-sso';
+
+  async function run(){
+    await liff.init({ liffId: LIFF_ID, withLoginOnExternalBrowser: true });
+    if (!liff.isLoggedIn()) { liff.login({ redirectUri: location.href }); return; }
+
+    const idToken = liff.getIDToken();
+    if (!idToken) { document.getElementById('sso-msg').textContent = 'ไม่พบ id_token (ตรวจ scope openid)'; return; }
+
+    // (ออปชัน) ดูว่า aud ถูกไหม
+    const dec = liff.getDecodedIDToken?.();
+    console.log('decoded.aud=', dec?.aud); // ต้องเป็น 2008100293
+
+    const res = await fetch(SSO_ENDPOINT, {
+      method:'POST',
+      headers:{ 'Content-Type':'application/json' },
+      credentials:'include',
+      body: JSON.stringify({ id_token: idToken })
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(()=>res.statusText);
+      document.getElementById('sso-msg').textContent = `เชื่อมต่อไม่สำเร็จ (${res.status}) ${txt}`;
+      return;
+    }
+    const data = await res.json();
+    if (!data.ok) { document.getElementById('sso-msg').textContent = 'ล้มเหลว: ' + (data.error||'unknown'); return; }
+    location.href = REDIRECT_URL;
+  }
+
+  if (document.readyState==='loading') document.addEventListener('DOMContentLoaded', run);
+  else run();
+})();
+
+</script>
